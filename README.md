@@ -1,16 +1,21 @@
 # japanese_ime
 
 ファイナルファンタジーXI（Ashita v4 互換の環境。VanaCore で確かめています）で、
-アドオンが自分の ImGui の入力欄に **日本語入力（IME）** の文字を受け取れるようにするプラグインです。
+アドオンの ImGui の入力欄に **日本語入力（IME）** で文字を打てるようにするプラグインです。
 ゲームのチャット欄は閉じたままです。
 
 - 作者: Tsukasa
 - ライセンス: GPL-3.0（`LICENSE`）
-- バージョン: 1.0
+- バージョン: 2.0
 - ダウンロード: [Releases](https://github.com/Tsukasa-17/japanese_ime/releases)
 
-> **このプラグインだけでは何もしません。** 対応しているアドオンの入力欄で日本語を打てるようにするための部品です。
-> 対応しているアドオンと一緒に使ってください（ゲームのチャット欄の日本語入力は、このプラグインが無くてもいつもどおり使えます）。
+> **バージョン 2.0 から、アドオン側で対応する必要はありません。** アドオンの ImGui の入力欄が選ばれると、プラグインが自動でそれを見つけ、
+> 確定した文字をその欄に入れ、変換中の文字を欄の上に表示します。`japanese_ime.dll` だけで動きます。
+> これまでどおり対応しているアドオン（下の表）の入力欄でも、そのまま使えます。
+>
+> **アドオン側が日本語フォントに対応していない場合、入力した日本語が文字化けします。** 日本語フォントに対応したアドオン・環境で使ってください。
+>
+> ゲームのチャット欄の日本語入力は、このプラグインが無くてもいつもどおり使えます。
 
 ## 日本語入力のようす（動画）
 
@@ -20,18 +25,27 @@ Astertrail の本の検索欄に、チャット欄を閉じたまま日本語（
 
 [日本語入力のようす（動画・15 秒）](docs/demo.mp4)
 
+## 自動で見つかる入力欄（バージョン 2.0 から）
+
+- アドオンの ImGui の入力欄が選ばれると、プラグインがそれを自動で見つけ、その欄で日本語を打てるようにします。アドオンに何かを足す必要はありません。
+- 確定した文字は、その入力欄に直接入ります。
+- 変換中の文字は、入力欄の少し上に小さな枠（水色の枠、濃い半透明の背景、白い文字と下線）で表示します。入力欄の位置が分からないときは、クリックした位置の近くに表示します。
+- 自動で見つけた入力欄でも、欄が選ばれている間は Space や Enter でゲームのチャット欄やメニューが開きません。
+- 対応しているアドオンが自分の入力欄を使っている間は、これまでどおりそのアドオンに文字を渡し、変換中の文字もそのアドオンが表示します。
+- 自動で見つけるのをやめるときは `/jime auto off`、また使うときは `/jime auto on` です（はじめはオン）。
+
 ## 対応しているアドオン
 
 | アドオン | 作者 | リンク |
 |---|---|---|
 | Astertrail（アスタートレイル） | Tsukasa | https://github.com/Tsukasa-17/astertrail |
 
-アドオンを対応させたら、Issue か Pull Request でアドオン名・作者・リンクを知らせてください。この表に足します
+対応しているアドオンを作ったら、Issue か Pull Request でアドオン名・作者・リンクを知らせてください。この表に足します
 （対応のしかたは下の「アドオンから使う」と `samples/japanese_ime_client.lua`）。
 
 ## できること
 
-- アドオンの入力欄が選ばれている間、IME で確定した文字と変換中の文字をアドオンに渡します。
+- 入力欄が選ばれている間、IME で確定した文字をその欄に入れ、変換中の文字を表示します（自動で見つけた欄はプラグインが、対応しているアドオンの欄はアドオンに渡してアドオンが）。
 - その間、ゲームのチャット欄が開かないようにします。
   - IME のキーや知らせ（`VK_PROCESSKEY`、`WM_IME_*`）をゲーム自身の処理に渡しません（ゲームの受け取り口のつなぎ替え。下の「しくみ」）。
   - Space・Enter・テンキーの Enter・Esc・Backspace・Tab・矢印・Delete・Home・End を、ゲームが読む DirectInput から隠します。日本語でも英数字でも同じです。押したキーは離すまで隠し、欄を抜けた直後（0.5 秒）も隠します。入力欄には Windows のキーの知らせで届くので、ふつうに使えます。
@@ -52,13 +66,17 @@ Astertrail の本の検索欄に、チャット欄を閉じたまま日本語（
 - `/jime verbose` … 変換中の文字もチャットに出すかを切りかえます
 - `/jime diag` … 診断の行をチャットにも出すかを切りかえます（記録にはいつも出ます）
 - `/jime addon on <ID>` ／ `/jime addon off <ID>` … アドオン用の黙った切りかえ（知らせが届かない環境のため）
+- `/jime auto on` ／ `/jime auto off` … 入力欄を自動で見つけるのをオン／オフします（はじめはオン）
+- `/jime auto status` … 自動で見つける機能の今の状態
 
 ## アドオンから使う
+
+バージョン 2.0 からは、アドオン側で対応しなくても日本語を打てます。この章は、これまでどおり自分で文字を受け取りたいアドオン（変換中の文字の見せ方を自分で決めたい場合など）のための説明です。
 
 アドオンがするのは、「入力欄を使い始めた／使い終わった」とプラグインに知らせることと、届いた文字を欄に入れることだけです。
 チャット欄を閉じたままにすることと、IME が「A」（英数）に切り替わらないようにすることは、プラグインがします。
 
-そのための部品（見本）が `samples/japanese_ime_client.lua` です。下の決まりを全部まとめてあるので、そのまま使えます。見本のバージョンは 1.1 です（プラグイン本体のバージョン 1.0 とは別です）。
+そのための部品（見本）が `samples/japanese_ime_client.lua` です。下の決まりを全部まとめてあるので、そのまま使えます。見本のバージョンは 1.1 です（プラグイン本体のバージョン 2.0 とは別です）。
 
 ### 置き方
 
@@ -163,6 +181,7 @@ jime.shutdown()
 
 ```sh
 luajit tests/test_client.lua    # lua5.1 でも動きます
+tests/run_tests.sh              # 見本のテストと、自動で見つける機能のテストをまとめて実行します
 ```
 
 ## しくみ（くわしく）
@@ -171,6 +190,7 @@ luajit tests/test_client.lua    # lua5.1 でも動きます
 - FFXiMain.dll の取り込み表（IAT）で IME の関数を差し替え、欄が選ばれている間だけ、ゲームが IME を閉じる・モードを変える呼び出しを止め、ゲームには「IME は閉じている・変換中の文字は無い」と答えます。
 - ゲームのメッセージループは、取った知らせを送り出す前にゲーム自身の処理へ写しを渡し、そこで IME の知らせからチャット欄を開きます。その呼び出しを、コードの並び `F3 A5 E8 ?? ?? ?? ?? 83 C4 1C 8D 4C 24 14 51 FF 15` で探して（ちょうど 1 か所のときだけ）プラグインへつなぎ替え、欄が選ばれている間は IME の知らせだけゲームの処理を飛ばします。知らせ自体はそのまま変換・送り出されるので、IME と窓には届きます。
 - DirectInput のキーは、SDK のキーボードのコールバック（`IKeyboard::AddCallback`）で隠します。
+- バージョン 2.0 からは、どのアドオンの欄も選ばれていないとき、ImGui の「文字の入力を待っている」知らせを見て入力欄を自動で見つけます。その欄で確定した文字は、窓の知らせ（`WM_CHAR`）として VanaCore に渡し、選ばれている入力欄に入れます。変換中の文字は、プラグインが ImGui のいちばん手前の層に描きます。
 
 ## ビルド
 
@@ -187,17 +207,18 @@ sudo apt install g++-mingw-w64-i686
 
 - ゲームのコードの一部をつなぎ替えます。並びが見つからないときは何もしません（`/jime status` の `msg_filter=no`、記録の `game message filter NOT FOUND`）。
 - Windows の IME（Microsoft IME、Google 日本語入力）で確かめています。
+- アドオン側が日本語フォントに対応していない場合、入力した日本語は文字化けします。
 
 ## For CatsEyeXI staff (review notes, English)
 
-**What it is.** japanese_ime is a small Ashita v4 plugin (tested on VanaCore). It lets a supporting addon receive Japanese IME text in its own ImGui text box while the game's chat line stays closed. Normally, typing Japanese with the IME on makes the game open its chat line, so Japanese can't be typed into an addon's box.
+**What it is.** japanese_ime is a small Ashita v4 plugin (tested on VanaCore). It lets Japanese IME text be typed into an addon's ImGui text box while the game's chat line stays closed. Normally, typing Japanese with the IME on makes the game open its chat line, so Japanese can't be typed into an addon's box.
 
-**It does nothing on its own.** It only acts while a supporting addon tells it "my text box is active" (plugin event `japanese_ime_ctl`, or the silent command `/jime addon on|off <id>` as a fallback when plugin events do not reach the plugin; both do the same thing). When no addon has asked, the game behaves exactly as without the plugin. The game's own chat input (including Japanese) is never blocked: while the chat line is open, the plugin stops capturing. Supported addons are listed above (currently Astertrail).
+**Since version 2.0, addons do not need to support it.** The plugin notices on its own when an addon's ImGui text box is active (ImGui's "wants text input" state), puts the committed text into that box and draws the text being converted just above the box. A supporting addon can still tell the plugin "my text box is active" (plugin event `japanese_ime_ctl`, or the silent command `/jime addon on|off <id>` as a fallback when plugin events do not reach the plugin; both do the same thing); while it does, the text goes to that addon as before, and the addon draws the text being converted itself. If an addon's font has no Japanese glyphs, the Japanese text shows as garbled characters. Automatic detection can be turned off with `/jime auto off`. When no text box is active, the game behaves exactly as without the plugin. The game's own chat input (including Japanese) is never blocked: while the chat line is open, the plugin stops capturing. Supported addons are listed above (currently Astertrail).
 
-**What it changes in the client, and only while a supporting addon's text box is active:**
+**What it changes in the client, and only while an addon's text box is active:**
 
 - **IME calls.** It replaces some import-table entries of FFXiMain.dll: IMM32 functions such as ImmSetOpenStatus, ImmSetConversionStatus, ImmNotifyIME, ImmGetOpenStatus and ImmGetCompositionStringA, plus GetAsyncKeyState, GetKeyboardState, DefWindowProcA and PeekMessageA. While a box is active, the game's calls that would close or reset the IME are skipped, and the game is told the IME is closed. At all other times every call is passed through unchanged.
-- **Window messages.** It subclasses the game window to read the IME's composition and result text, then passes them to the addon as plugin events.
+- **Window messages.** It subclasses the game window to read the IME's composition and result text, then passes them to the addon as plugin events, or, for a text box it detected on its own, passes the committed text on as `WM_CHAR` so that VanaCore puts it into the active ImGui text box.
 - **Key hiding.** Using the Ashita SDK keyboard callbacks, it hides these keys from the game's DirectInput reads: Space, Enter, numpad Enter, Esc, Backspace, Tab, arrows, Delete, Home and End. A key stays hidden until it is released, and for 0.5 s after the box is left. This is so that typing in the box does not trigger game key binds, such as Space opening the chat line. All other keys are untouched.
 - **One code patch.** It finds one call instruction in FFXiMain.dll by a byte pattern (`F3 A5 E8 ?? ?? ?? ?? 83 C4 1C 8D 4C 24 14 51 FF 15`) and points it at the plugin. That call goes to the game's pre-dispatch message handler, which opens the chat line on IME messages. While a box is active, IME messages (VK_PROCESSKEY, WM_IME_*, and DBCS WM_CHAR) skip that handler. All other messages, and all messages when no box is active, go to the original handler. If the pattern is not found exactly once, nothing is patched.
 - **Restore on unload.** Everything above is restored on `/plugin unload japanese_ime`: import entries, the patched call, the window subclass and the keyboard callbacks.

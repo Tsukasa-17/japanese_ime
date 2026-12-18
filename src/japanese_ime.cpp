@@ -23,8 +23,10 @@
 #include <new>
 #include <string.h>
 #include <stdio.h>
+#include <float.h>
 
 #include "Ashita.h"
+#include "auto_detect.h"
 
 // ---------------------------------------------------------------------------------------------
 // Notes on the binary layout
@@ -50,6 +52,7 @@ namespace
     constexpr UINT_PTR    SUBCLASS_ID    = 0x4A494D45;             // 'JIME'
     constexpr size_t      OWNER_MAX      = 8;                      // addons asking at once (the last one wins)
     constexpr size_t      ID_MAX         = 32;
+    constexpr const char* AUTO_ID        = "_auto";                  // owner id while an ImGui text box is detected automatically
     constexpr DWORD       KEY_GRACE_MS   = 500;                    // keys stay hidden this long after the box is left (the Enter that left it)
     constexpr int32_t     CHAT_MODE      = 1;
     constexpr size_t      QUEUE_MAX      = 64;
@@ -79,6 +82,136 @@ namespace
     };
 
     UINT g_remove_msg = 0;
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// Direct MSVC-vtable calls into Ashita 4.16 / VanaCore IGuiManager.
+//
+// Because this plugin is compiled with MinGW (GCC i686) while VanaCore is compiled with MSVC,
+// overloaded virtual methods in IGuiManager have different vtable slot ordering between GCC and
+// MSVC, and 8-byte struct returns (ImVec2) use MSVC's hidden-pointer sret ABI. Calling the
+// verified MSVC vtable slots directly via __thiscall function pointers avoids both mismatches.
+// ---------------------------------------------------------------------------------------------
+namespace
+{
+    constexpr uint32_t OVERLAY_BG_COL     = 0xF2181C24u;
+    constexpr uint32_t OVERLAY_BORDER_COL = 0xFF90D0FFu;
+    constexpr uint32_t OVERLAY_TEXT_COL   = 0xFFFFFFFFu;
+
+    inline void** GuiVtbl(IGuiManager* gui)
+    {
+        return *reinterpret_cast<void***>(gui);
+    }
+
+    inline ImVec2 GuiGetWindowSize(IGuiManager* gui)
+    {
+        using Fn = void (__attribute__((thiscall))*)(IGuiManager*, ImVec2*);
+        ImVec2 out(0.0f, 0.0f);
+        reinterpret_cast<Fn>(GuiVtbl(gui)[34])(gui, &out);
+        return out;
+    }
+
+    inline void GuiSetNextWindowPos(IGuiManager* gui, const ImVec2& pos, ImGuiCond cond, const ImVec2& pivot)
+    {
+        using Fn = void (__attribute__((thiscall))*)(IGuiManager*, const ImVec2&, ImGuiCond, const ImVec2&);
+        reinterpret_cast<Fn>(GuiVtbl(gui)[37])(gui, pos, cond, pivot);
+    }
+
+    inline void GuiSetWindowFontScale(IGuiManager* gui, float scale)
+    {
+        using Fn = void (__attribute__((thiscall))*)(IGuiManager*, float);
+        reinterpret_cast<Fn>(GuiVtbl(gui)[52])(gui, scale);
+    }
+
+    inline void GuiPushStyleColorU32(IGuiManager* gui, ImGuiCol idx, ImU32 col)
+    {
+        using Fn = void (__attribute__((thiscall))*)(IGuiManager*, ImGuiCol, ImU32);
+        reinterpret_cast<Fn>(GuiVtbl(gui)[71])(gui, idx, col);
+    }
+
+    inline void GuiPopStyleColor(IGuiManager* gui, int count)
+    {
+        using Fn = void (__attribute__((thiscall))*)(IGuiManager*, int);
+        reinterpret_cast<Fn>(GuiVtbl(gui)[72])(gui, count);
+    }
+
+    inline void GuiPushStyleVarVec2(IGuiManager* gui, ImGuiStyleVar idx, const ImVec2& val)
+    {
+        using Fn = void (__attribute__((thiscall))*)(IGuiManager*, ImGuiStyleVar, const ImVec2&);
+        reinterpret_cast<Fn>(GuiVtbl(gui)[73])(gui, idx, val);
+    }
+
+    inline void GuiPushStyleVarFloat(IGuiManager* gui, ImGuiStyleVar idx, float val)
+    {
+        using Fn = void (__attribute__((thiscall))*)(IGuiManager*, ImGuiStyleVar, float);
+        reinterpret_cast<Fn>(GuiVtbl(gui)[74])(gui, idx, val);
+    }
+
+    inline void GuiPopStyleVar(IGuiManager* gui, int count)
+    {
+        using Fn = void (__attribute__((thiscall))*)(IGuiManager*, int);
+        reinterpret_cast<Fn>(GuiVtbl(gui)[75])(gui, count);
+    }
+
+    inline float GuiGetFontSize(IGuiManager* gui)
+    {
+        using Fn = float (__attribute__((thiscall))*)(IGuiManager*);
+        return reinterpret_cast<Fn>(GuiVtbl(gui)[87])(gui);
+    }
+
+    inline void GuiSeparator(IGuiManager* gui)
+    {
+        using Fn = void (__attribute__((thiscall))*)(IGuiManager*);
+        reinterpret_cast<Fn>(GuiVtbl(gui)[93])(gui);
+    }
+
+    inline void GuiTextUnformatted(IGuiManager* gui, const char* text, const char* text_end)
+    {
+        using Fn = void (__attribute__((thiscall))*)(IGuiManager*, const char*, const char*);
+        reinterpret_cast<Fn>(GuiVtbl(gui)[124])(gui, text, text_end);
+    }
+
+    inline void GuiBeginTooltip(IGuiManager* gui)
+    {
+        using Fn = void (__attribute__((thiscall))*)(IGuiManager*);
+        reinterpret_cast<Fn>(GuiVtbl(gui)[241])(gui);
+    }
+
+    inline void GuiEndTooltip(IGuiManager* gui)
+    {
+        using Fn = void (__attribute__((thiscall))*)(IGuiManager*);
+        reinterpret_cast<Fn>(GuiVtbl(gui)[242])(gui);
+    }
+
+    inline ImVec2 GuiGetMousePos(IGuiManager* gui)
+    {
+        using Fn = void (__attribute__((thiscall))*)(IGuiManager*, ImVec2*);
+        ImVec2 out(-FLT_MAX, -FLT_MAX);
+        reinterpret_cast<Fn>(GuiVtbl(gui)[350])(gui, &out);
+        return out;
+    }
+
+    inline unsigned int GetSystemDpi(void)
+    {
+        using PFN_GetDpiForSystem = UINT (WINAPI*)(void);
+        static bool resolved = false;
+        static PFN_GetDpiForSystem fn = nullptr;
+        if (!resolved)
+        {
+            resolved = true;
+            HMODULE u32 = ::GetModuleHandleA("user32.dll");
+            if (u32)
+                fn = reinterpret_cast<PFN_GetDpiForSystem>(::GetProcAddress(u32, "GetDpiForSystem"));
+        }
+        if (fn)
+        {
+            UINT dpi = fn();
+            if (dpi >= 48u && dpi <= 960u)
+                return dpi;
+        }
+        return 96u;
+    }
 }
 
 class JapaneseIME;
@@ -902,7 +1035,7 @@ public:
     const char* GetAuthor(void) const override { return "Tsukasa"; }
     const char* GetDescription(void) const override { return "Japanese IME input for addon text boxes (game chat stays closed)."; }
     const char* GetLink(void) const override { return ""; }
-    double GetVersion(void) const override { return 1.0; }
+    double GetVersion(void) const override { return 2.0; }
     double GetInterfaceVersion(void) const override { return ASHITA_INTERFACE_VERSION; }
     int32_t GetPriority(void) const override { return 0; }
     uint32_t GetFlags(void) const override
@@ -922,7 +1055,7 @@ public:
         this->m_LockReady = true;
         if (g_remove_msg == 0)
             g_remove_msg = ::RegisterWindowMessageW(L"japanese_ime.RemoveSubclass");
-        this->Print("読み込みました（1.0）。アドオンの入力欄で日本語が使えます。/jime status で状態を表示します。");
+        this->Print("読み込みました（2.0）。アドオンの入力欄で日本語が使えます。/jime status で状態を表示します。");
         // The game's IME calls are hooked from the start (they pass unchanged until the addon asks).
         this->m_HooksTried = true;
         this->m_HookCount  = InstallImmHooks();
@@ -934,7 +1067,7 @@ public:
         }
         {
             char line[192];
-            snprintf(line, sizeof(line), "loaded 1.0: imm hooks %d of %d in FFXiMain.dll, game message filter %s, directinput key callbacks %s, key state hooks %s/%s, DefWindowProc hook %s", this->m_HookCount, (int)(sizeof(g_hooks) / sizeof(g_hooks[0])), g_preSite ? "yes" : "NOT FOUND", this->m_KeyCb ? "yes" : "no", g_async.slot ? "yes" : "no", g_kbstate.slot ? "yes" : "no", g_defwp.slot ? "yes" : "no");
+            snprintf(line, sizeof(line), "loaded 2.0: imm hooks %d of %d in FFXiMain.dll, game message filter %s, directinput key callbacks %s, key state hooks %s/%s, DefWindowProc hook %s", this->m_HookCount, (int)(sizeof(g_hooks) / sizeof(g_hooks[0])), g_preSite ? "yes" : "NOT FOUND", this->m_KeyCb ? "yes" : "no", g_async.slot ? "yes" : "no", g_kbstate.slot ? "yes" : "no", g_defwp.slot ? "yes" : "no");
             this->Diag(line);
         }
         return true;
@@ -999,6 +1132,8 @@ public:
         }
         if (n == 0)
             strcpy(id, "addon");
+        if (strcmp(id, AUTO_ID) == 0)
+            return;   // "_auto" belongs to the automatic detection
         this->SetOwner(id, on, via);
     }
 
@@ -1039,7 +1174,126 @@ public:
             snprintf(line, sizeof(line), "owner: %s -> %s (%s %s via %s)", before[0] ? before : "-", after[0] ? after : "-", id, on ? "on" : "off", via);
             this->Diag(line);
         }
-        this->SetAddon(after[0] != '\0', via);
+        if (on)
+        {
+            jime_auto::ExplicitOn(this->m_Auto);
+            this->m_AutoActive = false;
+            this->ResetAutoOverlay();
+        }
+        this->UpdateWanted(via);
+    }
+
+    void ResetAutoOverlay(void)
+    {
+        this->m_AutoComp[0]     = '\0';
+        this->m_AutoAnchorValid = false;
+        this->m_AutoWinW        = 0.0f;
+        this->m_AutoWinH        = 0.0f;
+    }
+
+    void CaptureAutoAnchor(void)
+    {
+        this->m_AutoAnchorValid = false;
+        if (this->m_Core == nullptr)
+            return;
+        IGuiManager* gui = this->m_Core->GetGuiManager();
+        if (gui == nullptr)
+            return;
+        const ImVec2 mp = GuiGetMousePos(gui);
+        if (mp.x > -10000.0f && mp.y > -10000.0f)
+        {
+            this->m_AutoAnchorX     = mp.x + 16.0f;
+            this->m_AutoAnchorY     = mp.y + 20.0f;
+            this->m_AutoAnchorValid = true;
+        }
+    }
+
+    // Who asks for the IME: an explicit addon (always first), or _auto.
+    void UpdateWanted(const char* via)
+    {
+        const bool explicit_owner = this->ExplicitOwner();
+        if (explicit_owner && this->m_Auto.active)
+        {
+            this->m_Auto.active = false;
+            this->m_AutoActive  = false;
+            this->ResetAutoOverlay();
+        }
+        this->SetAddon(explicit_owner || this->m_Auto.active, via);
+    }
+
+    // Reads ImGui's "a text box wants text input" flag through the Ashita 4.16 GUI manager.
+    // On VanaCore that manager hands out a copy of ImGuiIO in the 4.16 (ImGui 1.81) layout, kept
+    // up to date from its own ImGui 1.92 IO, and GetIO() refreshes the copy before returning it.
+    // Returns false when it cannot be read.
+    bool ReadWantTextInput(bool& want)
+    {
+        want = false;
+        if (this->m_Core == nullptr)
+            return false;
+        IGuiManager* gui = this->m_Core->GetGuiManager();
+        if (gui == nullptr)
+            return false;
+        const ImGuiIO& io = gui->GetIO();
+        const unsigned char v = *reinterpret_cast<const unsigned char*>(&io.WantTextInput);
+        if (v > 1)
+            return false;   // not a bool: unexpected layout, do not trust it
+        want = (v == 1);
+        return true;
+    }
+
+    void AutoFrame(bool chat)
+    {
+        jime_auto::Input in;
+        in.explicit_owner = this->ExplicitOwner();
+        in.chat_open      = chat;
+        in.manual         = this->m_Manual;
+        if (this->m_Auto.enabled)
+        {
+            in.want_known = this->ReadWantTextInput(in.want);
+        }
+        const bool before = this->m_Auto.active;
+        const bool now = jime_auto::Step(this->m_Auto, in);
+        this->m_AutoActive = now;
+        if (now != before)
+        {
+            this->ResetAutoOverlay();
+            if (now)
+                this->CaptureAutoAnchor();
+            this->Diag(now ? "auto: _auto on (an ImGui text box wants text input)" : "auto: _auto off");
+            this->UpdateWanted("auto");
+        }
+    }
+
+    // While _auto holds the IME, read the caret position ImGui gave to the Windows IME.
+    // DrawAutoComp puts the composition text just above it.
+    void AutoPosFrame(void)
+    {
+        bool got = false;
+        unsigned long style = 0;
+        long x = 0, y = 0;
+        if (this->m_Auto.active && this->m_Hwnd && ::IsWindow(this->m_Hwnd))
+        {
+            HIMC himc = ::ImmGetContext(this->m_Hwnd);
+            if (himc)
+            {
+                COMPOSITIONFORM cf = {};
+                if (::ImmGetCompositionWindow(himc, &cf))
+                {
+                    got   = true;
+                    style = cf.dwStyle;
+                    x     = cf.ptCurrentPos.x;
+                    y     = cf.ptCurrentPos.y;
+                }
+                ::ImmReleaseContext(this->m_Hwnd, himc);
+            }
+        }
+        const jime_auto::PosAction act = jime_auto::PosStep(this->m_AutoPos, this->m_Auto.active, got, style, x, y);
+        if (act == jime_auto::PosAction::Send)
+        {
+            char line[96];
+            snprintf(line, sizeof(line), "auto: ime_pos=%ld,%ld style=0x%lx", x, y, style);
+            this->Diag(line);
+        }
     }
 
     void Owner(char (&out)[ID_MAX])
@@ -1051,6 +1305,18 @@ public:
         if (this->m_OwnerCount > 0)
             strcpy(out, this->m_Owners[this->m_OwnerCount - 1]);
         ::LeaveCriticalSection(&this->m_Lock);
+        if (out[0] == '\0' && this->m_Auto.active)
+            strcpy(out, AUTO_ID);
+    }
+
+    bool ExplicitOwner(void)
+    {
+        if (!this->m_LockReady)
+            return false;
+        ::EnterCriticalSection(&this->m_Lock);
+        const bool any = this->m_OwnerCount > 0;
+        ::LeaveCriticalSection(&this->m_Lock);
+        return any;
     }
 
     // From the addon (its plugin event, or the silent command "/jime addon on|off").
@@ -1138,13 +1404,35 @@ public:
             this->m_Verbose = !this->m_Verbose;
             this->Print(this->m_Verbose ? "詳しい表示：オン（変換中の文字と半角文字も出します）" : "詳しい表示：オフ");
         }
+        else if (_stricmp(p, "auto") == 0)
+        {
+            if (_stricmp(rest, "on") == 0)
+            {
+                this->m_Auto.enabled = true;
+                this->Print("自動検知：オン（対応していないアドオンの ImGui 入力欄でも日本語を使います）");
+            }
+            else if (_stricmp(rest, "off") == 0)
+            {
+                this->m_Auto.enabled = false;
+                if (this->m_Auto.active)
+                {
+                    this->m_Auto.active = false;
+                    this->m_AutoActive  = false;
+                    this->ResetAutoOverlay();
+                    this->UpdateWanted("auto off");
+                }
+                this->Print("自動検知：オフ");
+            }
+            else
+                this->PrintAutoStatus();
+        }
         else if (_stricmp(p, "status") == 0 || *p == '\0')
         {
             this->PrintStatus();
         }
         else
         {
-            this->Print("使い方：/jime status | on | off | verbose | diag");
+            this->Print("使い方：/jime status | on | off | verbose | diag | auto on | auto off | auto status");
         }
         return true;
     }
@@ -1176,6 +1464,7 @@ public:
                 this->SetAddon(this->m_Wanted, "chat");
             }
         }
+        this->AutoFrame(this->m_ChatOpen);
 
         // Hook and unhook from here: the game draws from its window's thread, which is the
         // only thread allowed to subclass that window.
@@ -1230,8 +1519,10 @@ public:
                 strcpy(st, "off");
             this->Raise(EVENT_STATE, st, (uint32_t)strlen(st));
         }
+        this->AutoPosFrame();
 
         this->Flush();
+        this->DrawAutoComp();
         this->FlushDiag();
     }
 
@@ -1355,6 +1646,16 @@ private:
     bool             m_Associated = false;
     volatile bool    m_Verbose   = false;
     volatile bool    m_Hooked    = false;
+    jime_auto::State m_Auto;               // automatic detection of ImGui text boxes
+    jime_auto::PosState m_AutoPos;         // caret position read back from the IME while _auto holds it
+    volatile bool    m_AutoActive      = false;
+    char             m_AutoComp[TEXT_MAX * 4] = {};
+    bool             m_AutoAnchorValid = false;
+    float            m_AutoAnchorX     = 0.0f;
+    float            m_AutoAnchorY     = 0.0f;
+    float            m_AutoWinW        = 0.0f;
+    float            m_AutoWinH        = 0.0f;
+    volatile LONG    m_AutoDirectChars = 0;
     bool             m_Released  = false;
     bool             m_HookFailedNoted = false;
     HWND             m_Hwnd      = nullptr;
@@ -1388,7 +1689,10 @@ private:
                     if (n > 0)
                     {
                         ::InterlockedIncrement(&this->m_Stats.result);
-                        this->Push(ItemKind::Result, text, n);
+                        if (jime_auto::ShouldFeedDirect(this->m_AutoActive, this->ExplicitOwner()))
+                            this->FeedImGuiDirect(hwnd, text, n);
+                        else
+                            this->Push(ItemKind::Result, text, n);
                     }
                 }
                 if (lp & GCS_COMPSTR)
@@ -1473,6 +1777,91 @@ private:
         ::LeaveCriticalSection(&this->m_Lock);
     }
 
+    // Feeds committed UTF-16 characters directly into VanaCore's ImGui 1.92 input queue
+    // by forwarding WM_CHAR down the subclass chain (VanaCore's WndProc accepts UTF-16 > 0xFF
+    // directly via ImGuiIO::AddInputCharacterUTF16 and consumes WM_CHAR while WantTextInput is on).
+    void FeedImGuiDirect(HWND hwnd, const wchar_t* text, uint32_t len)
+    {
+        for (uint32_t i = 0; i < len; ++i)
+        {
+            const wchar_t ch = text[i];
+            if (ch == 0)
+                continue;
+            if (ch < 0x80 || ch > 0xFF)
+            {
+                ::DefSubclassProc(hwnd, WM_CHAR, static_cast<WPARAM>(static_cast<unsigned short>(ch)), 0);
+            }
+            else
+            {
+                char mb[4] = {};
+                const int m = ::WideCharToMultiByte(CP_ACP, 0, &ch, 1, mb, sizeof(mb), nullptr, nullptr);
+                for (int k = 0; k < m; ++k)
+                    ::DefSubclassProc(hwnd, WM_CHAR, static_cast<WPARAM>(static_cast<unsigned char>(mb[k])), 0);
+            }
+            ::InterlockedIncrement(&this->m_AutoDirectChars);
+        }
+    }
+
+    // Draws the uncommitted IME composition text in ImGui's tooltip layer (frontmost, non-focusing)
+    // while _auto holds the IME. Explicit addon owners draw their own composition UI as before.
+    void DrawAutoComp(void)
+    {
+        if (!this->m_Auto.active || this->ExplicitOwner() || this->m_AutoComp[0] == '\0')
+            return;
+        if (this->m_Core == nullptr)
+            return;
+        IGuiManager* gui = this->m_Core->GetGuiManager();
+        if (gui == nullptr)
+            return;
+
+        const ImGuiIO& io = gui->GetIO();
+        const unsigned int dpi = GetSystemDpi();
+        const float fb_y = (io.DisplayFramebufferScale.y > 0.0f && io.DisplayFramebufferScale.y <= 8.0f)
+                           ? io.DisplayFramebufferScale.y : 1.0f;
+        const float base_font = GuiGetFontSize(gui);
+        const float font_scale = jime_auto::CalcFontScale(base_font, dpi, fb_y, jime_auto::OVERLAY_BASE_FONT_PX);
+        const float target_px = jime_auto::OVERLAY_BASE_FONT_PX * (static_cast<float>(dpi) / 96.0f) * fb_y;
+
+        const float est_w = (this->m_AutoWinW > 0.0f) ? this->m_AutoWinW : 40.0f;
+        const float est_h = (this->m_AutoWinH > 0.0f) ? this->m_AutoWinH : (target_px + 12.0f);
+        const ImVec2 mp = GuiGetMousePos(gui);
+
+        float x = 0.0f, y = 0.0f;
+        jime_auto::CalcTooltipPos(
+            this->m_AutoPos.sent, static_cast<float>(this->m_AutoPos.x), static_cast<float>(this->m_AutoPos.y),
+            this->m_AutoAnchorValid, this->m_AutoAnchorX, this->m_AutoAnchorY,
+            mp.x, mp.y,
+            est_w, est_h,
+            io.DisplaySize.x, io.DisplaySize.y,
+            jime_auto::OVERLAY_GAP_PX,
+            x, y);
+
+        GuiPushStyleColorU32(gui, ImGuiCol_PopupBg, OVERLAY_BG_COL);
+        GuiPushStyleColorU32(gui, ImGuiCol_Border, OVERLAY_BORDER_COL);
+        GuiPushStyleColorU32(gui, ImGuiCol_Text, OVERLAY_TEXT_COL);
+        GuiPushStyleColorU32(gui, ImGuiCol_Separator, OVERLAY_TEXT_COL);
+        GuiPushStyleVarFloat(gui, ImGuiStyleVar_WindowRounding, 4.0f);
+        GuiPushStyleVarFloat(gui, ImGuiStyleVar_WindowBorderSize, 1.5f);
+        GuiPushStyleVarVec2(gui, ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 4.0f));
+        GuiPushStyleVarVec2(gui, ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 1.0f));
+        GuiSetNextWindowPos(gui, ImVec2(x, y), ImGuiCond_Always, ImVec2(0.0f, 0.0f));
+
+        GuiBeginTooltip(gui);
+        GuiSetWindowFontScale(gui, font_scale);
+        GuiTextUnformatted(gui, this->m_AutoComp, nullptr);
+        GuiSeparator(gui);
+        const ImVec2 sz = GuiGetWindowSize(gui);
+        if (sz.x > 0.0f && sz.y > 0.0f)
+        {
+            this->m_AutoWinW = sz.x;
+            this->m_AutoWinH = sz.y;
+        }
+        GuiEndTooltip(gui);
+
+        GuiPopStyleVar(gui, 4);
+        GuiPopStyleColor(gui, 4);
+    }
+
     void Flush(void)
     {
         if (!this->m_LockReady || this->m_QueueLen == 0)
@@ -1504,11 +1893,13 @@ private:
             if (t >= (int)sizeof(tagged))
                 t = (int)sizeof(tagged) - 1;
 
+            const bool is_auto = (strcmp(owner, AUTO_ID) == 0);
             switch (it.kind)
             {
                 case ItemKind::Result:
                 {
-                    this->Raise(EVENT_RESULT, tagged, (uint32_t)t);
+                    if (!is_auto)
+                        this->Raise(EVENT_RESULT, tagged, (uint32_t)t);
                     if (this->m_Manual)
                     {
                         char line[TEXT_MAX * 4 + 64];
@@ -1519,7 +1910,15 @@ private:
                 }
                 case ItemKind::Comp:
                 {
-                    this->Raise(EVENT_COMP, tagged, (uint32_t)t);
+                    if (is_auto)
+                    {
+                        strncpy(this->m_AutoComp, utf8, sizeof(this->m_AutoComp) - 1);
+                        this->m_AutoComp[sizeof(this->m_AutoComp) - 1] = '\0';
+                    }
+                    else
+                    {
+                        this->Raise(EVENT_COMP, tagged, (uint32_t)t);
+                    }
                     if (this->m_Verbose && it.len > 0)
                     {
                         char line[TEXT_MAX * 4 + 64];
@@ -1796,6 +2195,22 @@ private:
         this->m_Core->GetChatManager()->Write(CHAT_MODE, false, line);
     }
 
+    void PrintAutoStatus(void)
+    {
+        char pos[48];
+        if (this->m_AutoPos.last_read)
+            snprintf(pos, sizeof(pos), "%ld,%ld", this->m_AutoPos.last_x, this->m_AutoPos.last_y);
+        else
+            strcpy(pos, "none");
+        char line[320];
+        snprintf(line, sizeof(line), "auto detect=%s mode=builtin _auto=%s want_text_input=%s explicit_owner=%s chat_open=%s release_wait=%s starts=%u fed=%ld ime_pos=%s",
+                 this->m_Auto.enabled ? "on" : "off", this->m_Auto.active ? "on" : "off",
+                 this->m_Auto.want_known ? (this->m_Auto.want ? "yes" : "no") : "unknown",
+                 this->ExplicitOwner() ? "yes" : "no", this->m_ChatOpen ? "yes" : "no",
+                 this->m_Auto.blocked ? "yes" : "no", this->m_Auto.starts, (long)this->m_AutoDirectChars, pos);
+        this->PrintRaw(line);
+    }
+
     void PrintStatus(void)
     {
         char line[512];
@@ -1820,7 +2235,7 @@ private:
         {
             char owner[ID_MAX];
             this->Owner(owner);
-            snprintf(line, sizeof(line), "japanese_ime 1.0: owner=%s owners=%u chat_open=%s di_callbacks=%s di_keys_hidden=%ld di_calls=%ld",
+            snprintf(line, sizeof(line), "japanese_ime 2.0: owner=%s owners=%u chat_open=%s di_callbacks=%s di_keys_hidden=%ld di_calls=%ld",
                      owner[0] ? owner : "-", (unsigned)this->m_OwnerCount, this->m_ChatOpen ? "yes" : "no", this->m_KeyCb ? "yes" : "no", g_dikHidden, g_dikCalls);
             this->PrintRaw(line);
         }
@@ -1838,6 +2253,7 @@ private:
                  this->m_Stats.start_comp, this->m_Stats.composition, this->m_Stats.result, this->m_Stats.end_comp,
                  this->m_Stats.ime_char, this->m_Stats.ime_notify, this->m_Stats.ime_setcontext, this->m_Stats.wm_char);
         this->PrintRaw(line);
+        this->PrintAutoStatus();
     }
 };
 
