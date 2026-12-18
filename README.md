@@ -34,6 +34,11 @@ Astertrail の本の検索欄に、チャット欄を閉じたまま日本語（
 - 対応しているアドオンが自分の入力欄を使っている間は、これまでどおりそのアドオンに文字を渡し、変換中の文字もそのアドオンが表示します。
 - 自動で見つけるのをやめるときは `/jime auto off`、また使うときは `/jime auto on` です（はじめはオン）。
 
+### 動作確認済みのアドオン
+
+- [Auction House](https://ffxiprivateservers.com/addons/auction-house)（VanaCore addon）
+- [YunaUI](https://ffxiprivateservers.com/addons/yunaui)（VanaCore addon）
+
 ## 対応しているアドオン
 
 | アドオン | 作者 | リンク |
