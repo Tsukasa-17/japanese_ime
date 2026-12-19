@@ -8,6 +8,7 @@
 - ライセンス: GPL-3.0（`LICENSE`）
 - バージョン: 2.0
 - ダウンロード: [Releases](https://github.com/Tsukasa-17/japanese_ime/releases)
+- FFXIPS: [japanese_ime（FFXI Private Servers）](https://ffxiprivateservers.com/addons/japanese-ime)（バージョン 2.0 審査通過・Trusted 認定済み）
 
 > **バージョン 2.0 から、アドオン側で対応する必要はありません。** アドオンの ImGui の入力欄が選ばれると、プラグインが自動でそれを見つけ、
 > 確定した文字をその欄に入れ、変換中の文字を欄の上に表示します。`japanese_ime.dll` だけで動きます。
